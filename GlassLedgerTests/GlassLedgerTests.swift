@@ -1,0 +1,150 @@
+import XCTest
+import SwiftData
+@testable import GlassLedger
+
+final class GlassLedgerTests: XCTestCase {
+
+    func testMerchantNormalization() {
+        XCTAssertEqual(MerchantRule.normalize("  Starbucks Coffee (HK) "), "starbuckscoffeehk")
+        XCTAssertEqual(MerchantRule.normalize("星巴克 · 尖沙咀"), "星巴克尖沙咀")
+    }
+
+    func testFXConversionRoundTrip() {
+        let fx = FXRateService(defaults: UserDefaults(suiteName: "test.fx.\(UUID().uuidString)"))
+        let res = fx.convertToHKD(amount: 100.0, currency: "CNY")
+        XCTAssertGreaterThan(res.hkd, 100.0) // 100 CNY > 100 HKD at ~0.925 CNY/HKD
+        let backToCNY = fx.convertFromHKD(res.hkd, to: "CNY")
+        XCTAssertEqual(backToCNY, 100.0, accuracy: 0.1)
+    }
+
+    func testDeduplicationMergesApplePayAndBankSMS() {
+        let now = Date()
+        let applePayTx = Transaction(
+            amount: 58.0,
+            currency: "HKD",
+            baseAmountHKD: 58.0,
+            merchant: "McDonald's",
+            categoryId: "dining",
+            paymentMethod: "Apple Pay (HSBC)",
+            source: .applePay,
+            date: now
+        )
+
+        let decision = DeduplicationService.evaluate(
+            amount: 58.0,
+            currency: "HKD",
+            baseAmountHKD: 58.0,
+            date: now.addingTimeInterval(45),
+            source: .smsEmail,
+            existingTransactions: [applePayTx],
+            windowMinutes: 5
+        )
+
+        if case .autoMergeInto(let target) = decision {
+            XCTAssertEqual(target.id, applePayTx.id)
+        } else {
+            XCTFail("Expected Apple Pay + SMS within 5 min to auto-merge")
+        }
+    }
+
+    func testDeduplicationFlagsSameSourceDuplicateForReview() {
+        let now = Date()
+        let first = Transaction(
+            amount: 35.0,
+            currency: "CNY",
+            baseAmountHKD: 37.84,
+            merchant: "瑞幸咖啡",
+            categoryId: "coffee",
+            paymentMethod: "微信付款",
+            source: .screenshot,
+            date: now
+        )
+
+        let decision = DeduplicationService.evaluate(
+            amount: 35.0,
+            currency: "CNY",
+            baseAmountHKD: 37.84,
+            date: now.addingTimeInterval(60),
+            source: .screenshot,
+            existingTransactions: [first],
+            windowMinutes: 5
+        )
+
+        if case .suspectedDuplicate(let target) = decision {
+            XCTAssertEqual(target.id, first.id)
+        } else {
+            XCTFail("Expected duplicate screenshot to be flagged as suspectedDuplicate")
+        }
+    }
+
+    func testExtractGeminiInteractionsStepsText() throws {
+        let sampleResponse = """
+        {
+          "id": "int_abc123",
+          "steps": [
+            {
+              "type": "model_output",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\\"isTransaction\\":true,\\"amount\\":32.5,\\"currency\\":\\"CNY\\",\\"merchant\\":\\"瑞幸咖啡\\",\\"categoryId\\":\\"coffee\\",\\"paymentMethod\\":\\"微信付款\\",\\"kind\\":\\"expense\\",\\"notes\\":\\"\\",\\"confidence\\":0.96}"
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let extracted = try AIParserService.extractGeminiInteractionText(from: Data(sampleResponse.utf8))
+        let parsed = try AIParserService.decodeResult(from: extracted)
+        XCTAssertTrue(parsed.isTransaction)
+        XCTAssertEqual(parsed.amount, 32.5, accuracy: 0.001)
+        XCTAssertEqual(parsed.currency, "CNY")
+        XCTAssertEqual(parsed.merchant, "瑞幸咖啡")
+        XCTAssertEqual(parsed.categoryId, "coffee")
+    }
+
+    func testDecodeJSONWithCodeFence() throws {
+        let fenced = """
+        ```json
+        {"isTransaction":false,"amount":0,"currency":"HKD","merchant":"","categoryId":"other","paymentMethod":"","kind":"expense","notes":"OTP","confidence":0.99}
+        ```
+        """
+        let parsed = try AIParserService.decodeResult(from: fenced)
+        XCTAssertFalse(parsed.isTransaction)
+    }
+
+    @MainActor
+    func testApplePayPipelineUsesMerchantRuleAndBackupRoundTrip() async throws {
+        let container = PersistenceController.makeContainer(inMemory: true)
+        let context = container.mainContext
+
+        CapturePipeline.learnMerchantRule(
+            merchant: "Starbucks Coffee HK",
+            categoryId: "coffee",
+            paymentMethod: "Apple Pay",
+            context: context
+        )
+
+        let outcome = await CapturePipeline.ingestApplePay(
+            amount: 45.0,
+            currency: "HKD",
+            merchant: "Starbucks Coffee HK",
+            cardName: "HSBC Red",
+            context: context
+        )
+
+        XCTAssertNotNil(outcome.transactionId)
+        XCTAssertFalse(outcome.wasMerged)
+
+        let fetched = try context.fetch(FetchDescriptor<Transaction>())
+        XCTAssertEqual(fetched.count, 1)
+        XCTAssertEqual(fetched[0].categoryId, "coffee")
+        XCTAssertEqual(fetched[0].status, .confirmed)
+
+        // Test JSON backup & restore into fresh container
+        let backupData = try DataBackupService.exportJSON(context: context)
+        let secondContainer = PersistenceController.makeContainer(inMemory: true)
+        let imported = try DataBackupService.importJSON(backupData, context: secondContainer.mainContext)
+        XCTAssertEqual(imported, 1)
+    }
+}

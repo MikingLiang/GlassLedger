@@ -1,0 +1,75 @@
+# Free Apple ID / AltStore 1-App-ID variant (excludes Widget Extension)
+# Use this config if you already have another sideloaded app occupying an App ID slot.
+name: GlassLedger
+options:
+  bundleIdPrefix: com.glassledger
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SUPPORTS_MACCATALYST: NO
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    GENERATE_INFOPLIST_FILE: NO
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+
+configs:
+  Debug: debug
+  Release: release
+
+targets:
+  GlassLedger:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: GlassLedger
+        excludes:
+          - "**/*.md"
+    info:
+      path: GlassLedger/Info.plist
+    entitlements:
+      path: GlassLedger/GlassLedger.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.glassledger.app
+        PRODUCT_NAME: GlassLedger
+        INFOPLIST_KEY_CFBundleDisplayName: GlassLedger
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+
+  GlassLedgerTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: GlassLedgerTests
+    dependencies:
+      - target: GlassLedger
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.glassledger.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/GlassLedger.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/GlassLedger"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  GlassLedger:
+    build:
+      targets:
+        GlassLedger: all
+        GlassLedgerTests: [test]
+    test:
+      targets:
+        - GlassLedgerTests
+    archive:
+      config: Release
