@@ -113,6 +113,26 @@ final class GlassLedgerTests: XCTestCase {
         XCTAssertFalse(parsed.isTransaction)
     }
 
+    func testDecodePartialJSONWithoutOptionalFields() throws {
+        let partial = """
+        {
+          "isTransaction": true,
+          "merchant": "Starbucks",
+          "amount": 42.0,
+          "currency": "HKD",
+          "categoryId": "coffee",
+          "paymentMethod": "Apple Pay",
+          "kind": "expense"
+        }
+        """
+        let parsed = try AIParserService.decodeResult(from: partial)
+        XCTAssertTrue(parsed.isTransaction)
+        XCTAssertEqual(parsed.merchant, "Starbucks")
+        XCTAssertEqual(parsed.amount, 42.0, accuracy: 0.001)
+        XCTAssertEqual(parsed.notes, "")
+        XCTAssertEqual(parsed.confidence, 0.85, accuracy: 0.001)
+    }
+
     @MainActor
     func testApplePayPipelineUsesMerchantRuleAndBackupRoundTrip() async throws {
         let container = PersistenceController.makeContainer(inMemory: true)

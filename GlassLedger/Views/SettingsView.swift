@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
+import UIKit
 
 struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
@@ -27,13 +28,6 @@ struct SettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    HStack {
-                        Text(l10n.tabSettings)
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
-                        Spacer()
-                    }
-                    .padding(.top, 8)
-
                     // 1. Shortcuts Onboarding Banner
                     NavigationLink {
                         ShortcutsGuideView()
@@ -310,10 +304,22 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.horizontal, 16)
+                .padding(.top, 8)
                 .padding(.bottom, 108)
             }
             .scrollIndicators(.hidden)
-            .toolbar(.hidden, for: .navigationBar)
+            .scrollDismissesKeyboard(.interactively)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+            .navigationTitle(l10n.tabSettings)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                }
+            }
             .fileExporter(
                 isPresented: $isExportingJSON,
                 document: exportJSONDoc,

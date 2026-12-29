@@ -28,6 +28,29 @@ public struct ParsedTransactionResult: Codable, Sendable {
         case transactionDateISO
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.isTransaction = (try? c.decodeIfPresent(Bool.self, forKey: .isTransaction)) ?? true
+
+        if let num = try? c.decode(Double.self, forKey: .amount) {
+            self.amount = num
+        } else if let str = try? c.decode(String.self, forKey: .amount),
+                  let parsed = Double(str.replacingOccurrences(of: ",", with: "")) {
+            self.amount = parsed
+        } else {
+            self.amount = 0
+        }
+
+        self.currency = ((try? c.decodeIfPresent(String.self, forKey: .currency)) ?? "HKD").uppercased()
+        self.merchant = (try? c.decodeIfPresent(String.self, forKey: .merchant)) ?? ""
+        self.categoryId = (try? c.decodeIfPresent(String.self, forKey: .categoryId)) ?? "other"
+        self.paymentMethod = (try? c.decodeIfPresent(String.self, forKey: .paymentMethod)) ?? ""
+        self.kind = ((try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "expense").lowercased()
+        self.notes = (try? c.decodeIfPresent(String.self, forKey: .notes)) ?? ""
+        self.confidence = (try? c.decodeIfPresent(Double.self, forKey: .confidence)) ?? 0.85
+        self.transactionDateISO = try? c.decodeIfPresent(String.self, forKey: .transactionDateISO)
+    }
+
     public init(
         isTransaction: Bool = true,
         amount: Double,
@@ -106,7 +129,8 @@ public final class AIParserService: Sendable {
         6. `kind` must be "expense" or "income".
         7. `confidence` is 0.0 to 1.0 reflecting how clear and unambiguous the transaction data is.
         8. `transactionDateISO`: ISO-8601 timestamp if clearly visible on screen/message, otherwise null.
-        9. Respond ONLY with valid JSON matching the exact schema.
+        9. Respond ONLY with a valid JSON object using these exact keys:
+           {"isTransaction": true, "amount": 42.0, "currency": "HKD", "merchant": "Starbucks", "categoryId": "coffee", "paymentMethod": "Apple Pay", "kind": "expense", "notes": "", "confidence": 0.95, "transactionDateISO": null}
 
         Allowed categoryId values:
         \(categoryList)
@@ -220,7 +244,7 @@ public final class AIParserService: Sendable {
                 "kind": ["type": "string", "enum": ["expense", "income"]],
                 "notes": ["type": "string"],
                 "confidence": ["type": "number"],
-                "transactionDateISO": ["type": "string", "nullable": true]
+                "transactionDateISO": ["type": "string"]
             ],
             "required": ["isTransaction", "amount", "currency", "merchant", "categoryId", "paymentMethod", "kind", "notes", "confidence"]
         ]
@@ -239,7 +263,7 @@ public final class AIParserService: Sendable {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 25
+        request.timeoutInterval = 35
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)

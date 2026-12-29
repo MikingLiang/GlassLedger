@@ -82,6 +82,9 @@ jobs:
           test -d "$APP_PATH"
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/GlassLedger.app
+          echo "=== Verifying compiled AppIcon & Assets inside .app ==="
+          ls -la build/Payload/GlassLedger.app | grep -iE "icon|assets|info\.plist" || true
+          plutil -p build/Payload/GlassLedger.app/Info.plist | grep -A 8 -i "CFBundleIcons" || true
           SUFFIX=""
           if [ "$INCLUDE_WIDGET" = "false" ]; then
             SUFFIX="-nowidget"
