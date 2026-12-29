@@ -32,12 +32,12 @@ targets:
       - path: GlassLedger
         excludes:
           - "**/*.md"
-    info:
-      path: GlassLedger/Info.plist
-    entitlements:
-      path: GlassLedger/GlassLedger.entitlements
+          - "Info.plist"
+          - "GlassLedger.entitlements"
     settings:
       base:
+        INFOPLIST_FILE: GlassLedger/Info.plist
+        CODE_SIGN_ENTITLEMENTS: GlassLedger/GlassLedger.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.glassledger.app
         PRODUCT_NAME: GlassLedger
         INFOPLIST_KEY_CFBundleDisplayName: GlassLedger
@@ -55,6 +55,9 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: GlassLedgerWidget
+        excludes:
+          - "Info.plist"
+          - "GlassLedgerWidget.entitlements"
       - path: GlassLedger/Models/Transaction.swift
       - path: GlassLedger/Models/Category.swift
       - path: GlassLedger/Models/MerchantRule.swift
@@ -65,12 +68,10 @@ targets:
       - path: GlassLedger/Services/FXRateService.swift
       - path: GlassLedger/DesignSystem/LiquidGlass.swift
       - path: GlassLedger/DesignSystem/CategoryBadge.swift
-    info:
-      path: GlassLedgerWidget/Info.plist
-    entitlements:
-      path: GlassLedgerWidget/GlassLedgerWidget.entitlements
     settings:
       base:
+        INFOPLIST_FILE: GlassLedgerWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: GlassLedgerWidget/GlassLedgerWidget.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.glassledger.app.widget
         PRODUCT_NAME: GlassLedgerWidget
         SKIP_INSTALL: YES
