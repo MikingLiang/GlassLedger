@@ -117,7 +117,11 @@ public enum CapturePipeline {
                 aiCategoryId: parsed.categoryId,
                 in: context
             )
-            let txDate = parseISODate(parsed.transactionDateISO) ?? Date()
+            let txDate = resolveTransactionDate(
+                isoString: parsed.transactionDateISO,
+                rawDateText: parsed.rawDateText,
+                referenceNow: Date()
+            )
             let kind = TransactionKind(rawValue: parsed.kind.lowercased()) ?? .expense
             let status: TransactionStatus = parsed.confidence < 0.75 ? .pendingReview : .confirmed
 
@@ -197,7 +201,11 @@ public enum CapturePipeline {
                 aiCategoryId: parsed.categoryId,
                 in: context
             )
-            let txDate = parseISODate(parsed.transactionDateISO) ?? Date()
+            let txDate = resolveTransactionDate(
+                isoString: parsed.transactionDateISO,
+                rawDateText: parsed.rawDateText,
+                referenceNow: Date()
+            )
             let kind = TransactionKind(rawValue: parsed.kind.lowercased()) ?? .expense
             let status: TransactionStatus = parsed.confidence < 0.75 ? .pendingReview : .confirmed
 
@@ -501,6 +509,162 @@ public enum CapturePipeline {
             return found.localizedName(for: language)
         }
         return id
+    }
+
+    /// Deterministically resolves transaction date from raw screenshot text (e.g. "昨天 下午3:15", "星期一 上午8:36", "12月23日 下午1:01")
+    /// with fallback to ISO-8601 string and finally `referenceNow` (today) when no date is present on screen.
+    nonisolated public static func resolveTransactionDate(
+        isoString: String?,
+        rawDateText: String?,
+        referenceNow: Date = Date()
+    ) -> Date {
+        if let rawDateText, let resolved = parseRelativeOrNaturalDate(rawDateText, referenceNow: referenceNow) {
+            return resolved
+        }
+        if let parsedISO = parseISODate(isoString, referenceNow: referenceNow) {
+            return parsedISO
+        }
+        return referenceNow
+    }
+
+    nonisolated public static func parseRelativeOrNaturalDate(_ raw: String, referenceNow: Date = Date()) -> Date? {
+        let text = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "：", with: ":")
+        guard !text.isEmpty else { return nil }
+
+        let cal = Calendar.current
+        let refComps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: referenceNow)
+
+        // Extract optional clock time (supports "下午1:01", "上午8:36", "晚上9:15", "13:01", "13:01:22")
+        let timeTuple = extractClockTime(from: text)
+        let defaultHour = timeTuple?.hour ?? (refComps.hour ?? 12)
+        let defaultMinute = timeTuple?.minute ?? (refComps.minute ?? 0)
+        let defaultSecond = timeTuple?.second ?? 0
+
+        func makeDate(from baseDay: Date) -> Date? {
+            var comps = cal.dateComponents([.year, .month, .day], from: baseDay)
+            comps.hour = defaultHour
+            comps.minute = defaultMinute
+            comps.second = defaultSecond
+            return cal.date(from: comps)
+        }
+
+        let lower = text.lowercased()
+
+        // 1. Explicit full date with year: YYYY年M月D日 or YYYY-MM-DD or YYYY/MM/DD
+        if let fullMatch = firstRegexGroups(in: text, pattern: #"(\d{4})\s*[年\-/\.]\s*(\d{1,2})\s*[月\-/\.]\s*(\d{1,2})"#),
+           let y = Int(fullMatch[0]), let m = Int(fullMatch[1]), let d = Int(fullMatch[2]),
+           (1...12).contains(m), (1...31).contains(d) {
+            let refYear = refComps.year ?? y
+            let safeYear = (y < refYear - 1 || y > refYear + 1) ? refYear : y
+            var comps = DateComponents(year: safeYear, month: m, day: d, hour: defaultHour, minute: defaultMinute, second: defaultSecond)
+            if let candidate = cal.date(from: comps) {
+                if candidate > referenceNow.addingTimeInterval(24 * 3600) && safeYear == refYear && y != refYear {
+                    comps.year = refYear - 1
+                    return cal.date(from: comps) ?? candidate
+                }
+                return candidate
+            }
+        }
+
+        // 2. Explicit month & day without year: "12月23日" or "12/23" or "12-23"
+        if let mdMatch = firstRegexGroups(in: text, pattern: #"(?<!\d)(\d{1,2})\s*(?:月|[\/\-])\s*(\d{1,2})(?:\s*日|\s*號|\s*号)?(?!\d)"#),
+           let m = Int(mdMatch[0]), let d = Int(mdMatch[1]),
+           (1...12).contains(m), (1...31).contains(d) {
+            let refYear = refComps.year ?? 2026
+            var comps = DateComponents(year: refYear, month: m, day: d, hour: defaultHour, minute: defaultMinute, second: defaultSecond)
+            if let candidate = cal.date(from: comps) {
+                if candidate > referenceNow.addingTimeInterval(24 * 3600) {
+                    comps.year = refYear - 1
+                    return cal.date(from: comps) ?? candidate
+                }
+                return candidate
+            }
+        }
+
+        // 3. Relative day keywords: 今天 / 昨天 / 前天 / Today / Yesterday
+        if text.contains("前天") || text.contains("前日") {
+            if let base = cal.date(byAdding: .day, value: -2, to: referenceNow) {
+                return makeDate(from: base)
+            }
+        }
+        if text.contains("昨天") || text.contains("昨日") || lower.contains("yesterday") {
+            if let base = cal.date(byAdding: .day, value: -1, to: referenceNow) {
+                return makeDate(from: base)
+            }
+        }
+        if text.contains("今天") || text.contains("今日") || lower.contains("today") {
+            return makeDate(from: referenceNow)
+        }
+
+        // 4. Weekday keywords (星期一~日 / 週一~日 / 周一~日 / Mon~Sun) -> most recent past occurrence (1..7 days ago)
+        let weekdayMap: [(tokens: [String], weekday: Int)] = [
+            (["星期日", "星期天", "週日", "周日", "禮拜日", "禮拜天", "sunday", "sun"], 1),
+            (["星期一", "週一", "周一", "禮拜一", "monday", "mon"], 2),
+            (["星期二", "週二", "周二", "禮拜二", "tuesday", "tue"], 3),
+            (["星期三", "週三", "周三", "禮拜三", "wednesday", "wed"], 4),
+            (["星期四", "週四", "周四", "禮拜四", "thursday", "thu"], 5),
+            (["星期五", "週五", "周五", "禮拜五", "friday", "fri"], 6),
+            (["星期六", "週六", "周六", "禮拜六", "saturday", "sat"], 7)
+        ]
+        for entry in weekdayMap {
+            if entry.tokens.contains(where: { lower.contains($0) }) {
+                let todayWeekday = cal.component(.weekday, from: referenceNow)
+                var daysBack = (todayWeekday - entry.weekday + 7) % 7
+                if daysBack == 0 {
+                    // On WeChat/Alipay, if today is Wednesday and it prints "星期三", it usually means last week (or today if earlier)
+                    daysBack = 7
+                }
+                if let base = cal.date(byAdding: .day, value: -daysBack, to: referenceNow) {
+                    return makeDate(from: base)
+                }
+            }
+        }
+
+        // 5. Time-only string (e.g. "下午1:01" or "08:36") -> today at that clock time
+        if timeTuple != nil {
+            return makeDate(from: referenceNow)
+        }
+
+        return nil
+    }
+
+    nonisolated private static func extractClockTime(from text: String) -> (hour: Int, minute: Int, second: Int)? {
+        guard let groups = firstRegexGroups(in: text, pattern: #"(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?(?!\d)"#),
+              var hour = Int(groups[0]),
+              let minute = Int(groups[1]),
+              (0...23).contains(hour),
+              (0...59).contains(minute) else {
+            return nil
+        }
+        let second = groups.count > 2 ? (Int(groups[2]) ?? 0) : 0
+        let lower = text.lowercased()
+
+        let isPM = text.contains("下午") || text.contains("晚上") || text.contains("傍晚") || text.contains("中午") || lower.contains("pm")
+        let isAM = text.contains("上午") || text.contains("早上") || text.contains("凌晨") || lower.contains("am")
+
+        if isPM && hour >= 1 && hour <= 11 {
+            hour += 12
+        } else if isAM && hour == 12 {
+            hour = 0
+        }
+        return (hour, minute, min(max(second, 0), 59))
+    }
+
+    nonisolated private static func firstRegexGroups(in text: String, pattern: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else {
+            return nil
+        }
+        var out: [String] = []
+        for idx in 1..<match.numberOfRanges {
+            let r = match.range(at: idx)
+            if r.location != NSNotFound, let swiftRange = Range(r, in: text) {
+                out.append(String(text[swiftRange]))
+            }
+        }
+        return out.isEmpty ? nil : out
     }
 
     nonisolated public static func parseISODate(_ isoString: String?, referenceNow: Date = Date()) -> Date? {

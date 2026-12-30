@@ -14,6 +14,7 @@ public struct ParsedTransactionResult: Codable, Sendable {
     public var notes: String
     public var confidence: Double
     public var transactionDateISO: String?
+    public var rawDateText: String?
 
     public enum CodingKeys: String, CodingKey {
         case isTransaction
@@ -26,6 +27,7 @@ public struct ParsedTransactionResult: Codable, Sendable {
         case notes
         case confidence
         case transactionDateISO
+        case rawDateText
     }
 
     public init(from decoder: Decoder) throws {
@@ -49,6 +51,7 @@ public struct ParsedTransactionResult: Codable, Sendable {
         self.notes = (try? c.decodeIfPresent(String.self, forKey: .notes)) ?? ""
         self.confidence = (try? c.decodeIfPresent(Double.self, forKey: .confidence)) ?? 0.85
         self.transactionDateISO = try? c.decodeIfPresent(String.self, forKey: .transactionDateISO)
+        self.rawDateText = try? c.decodeIfPresent(String.self, forKey: .rawDateText)
     }
 
     public init(
@@ -61,7 +64,8 @@ public struct ParsedTransactionResult: Codable, Sendable {
         kind: String = "expense",
         notes: String = "",
         confidence: Double = 0.85,
-        transactionDateISO: String? = nil
+        transactionDateISO: String? = nil,
+        rawDateText: String? = nil
     ) {
         self.isTransaction = isTransaction
         self.amount = amount
@@ -73,6 +77,7 @@ public struct ParsedTransactionResult: Codable, Sendable {
         self.notes = notes
         self.confidence = confidence
         self.transactionDateISO = transactionDateISO
+        self.rawDateText = rawDateText
     }
 }
 
@@ -116,27 +121,44 @@ public final class AIParserService: Sendable {
             .map { "- \($0.id) (\($0.kind)): \($0.name)" }
             .joined(separator: "\n")
 
+        let now = Date()
+        let cal = Calendar.current
         let nowFormatter = ISO8601DateFormatter()
         nowFormatter.timeZone = .current
-        let nowISO = nowFormatter.string(from: Date())
-        let currentYear = Calendar.current.component(.year, from: Date())
+        let nowISO = nowFormatter.string(from: now)
+        let currentYear = cal.component(.year, from: now)
+
+        let zhWeekdays = ["", "星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"]
+        let dayFmt = DateFormatter()
+        dayFmt.locale = Locale(identifier: "en_US_POSIX")
+        dayFmt.timeZone = .current
+        dayFmt.dateFormat = "yyyy-MM-dd"
+        let recentCalendarTable = (0..<7).compactMap { offset -> String? in
+            guard let d = cal.date(byAdding: .day, value: -offset, to: now) else { return nil }
+            let wd = zhWeekdays[cal.component(.weekday, from: d)]
+            let label = offset == 0 ? "今天" : (offset == 1 ? "昨天" : (offset == 2 ? "前天" : "\(offset)天前"))
+            return "\(label)=\(dayFmt.string(from: d))(\(wd))"
+        }.joined(separator: ", ")
 
         let systemPrompt = """
         You are an ultra-accurate personal finance transaction parser for an iOS bookkeeping app (GlassLedger).
-        Current local date/time: \(nowISO) (Current year: \(currentYear)).
-        Extract transaction details from the user's payment screenshot (WeChat Pay, Alipay, Apple Pay, bank app, food delivery, receipt) or bank SMS/Email text.
+        Current local date/time: \(nowISO) (Year: \(currentYear)).
+        Recent 7-day calendar reference: \(recentCalendarTable).
+        Extract transaction details from the user's payment screenshot (WeChat Pay, WeChat Pay HK, Alipay, Apple Pay, bank app, food delivery, receipt) or bank SMS/Email text.
 
         Rules:
         1. If the input is NOT a real financial payment/income (e.g. OTP verification code, ad, login alert, chat message), set isTransaction=false and amount=0.
-        2. Extract the FINAL PAID amount (實付金額 / 合計) as a positive number.
+        2. Extract the FINAL PAID amount (實付金額 / 付款金額 / 合計) as a positive number.
         3. Detect currency ISO code accurately: HKD (HK$/港幣/港元), CNY (¥/RMB/人民幣/微信支付默認CNY若無HK$標記), TWD (NT$/新台幣), USD (US$/$), JPY (円/JP¥), EUR (€), GBP (£), MOP. If unclear, use \(defaultCurrency).
         4. Pick the single best `categoryId` from the allowed list below.
-        5. Detect `paymentMethod` concisely (e.g. "微信付款", "支付寶", "Apple Pay", "HSBC Visa", "招商銀行信用卡", etc.).
+        5. Detect `paymentMethod` concisely (e.g. "WeChat Pay HK", "微信付款", "支付寶", "Apple Pay", "恆生銀行", "HSBC Visa", etc.).
         6. `kind` must be "expense" or "income".
         7. `confidence` is 0.0 to 1.0 reflecting how clear and unambiguous the transaction data is.
-        8. `transactionDateISO`: ISO-8601 timestamp with local timezone offset if a date/time is visible on screen (e.g. "\(currentYear)-12-23T13:01:00+08:00"). If the screen omits the year (e.g. "12月23日 下午1:01", "昨天", "星期四"), ALWAYS resolve it relative to the current date above (\(currentYear)) and NEVER guess an old year like 2023/2024. If no date is shown, return null.
+        8. Date extraction (VERY IMPORTANT):
+           - `rawDateText`: Copy the EXACT date/time label shown on screen for THIS transaction (e.g. "12月23日 下午1:01", "星期一 上午8:36", "昨天 15:20", "2026-12-28 19:30"). For WeChat Pay / WeChat Pay HK chat-style voucher lists, ALWAYS read the timestamp DIRECTLY ABOVE the main payment card (never the timestamp below it belonging to another card). If NO date/time is shown on the screenshot (only amount), set `rawDateText` to null.
+           - `transactionDateISO`: Resolve `rawDateText` into ISO-8601 using the exact 7-day calendar reference above (e.g. "\(currentYear)-12-23T13:01:00+08:00"). NEVER guess an old year like 2023/2024 when no year is printed. If NO date is visible on screen, set `transactionDateISO` to null.
         9. Respond ONLY with a valid JSON object using these exact keys:
-           {"isTransaction": true, "amount": 42.0, "currency": "HKD", "merchant": "Starbucks", "categoryId": "coffee", "paymentMethod": "Apple Pay", "kind": "expense", "notes": "", "confidence": 0.95, "transactionDateISO": null}
+           {"isTransaction": true, "amount": 42.0, "currency": "HKD", "merchant": "Starbucks", "categoryId": "coffee", "paymentMethod": "Apple Pay", "kind": "expense", "notes": "", "confidence": 0.95, "rawDateText": "12月23日 下午1:01", "transactionDateISO": "\(currentYear)-12-23T13:01:00+08:00"}
 
         Allowed categoryId values:
         \(categoryList)
@@ -250,6 +272,7 @@ public final class AIParserService: Sendable {
                 "kind": ["type": "string", "enum": ["expense", "income"]],
                 "notes": ["type": "string"],
                 "confidence": ["type": "number"],
+                "rawDateText": ["type": "string"],
                 "transactionDateISO": ["type": "string"]
             ],
             "required": ["isTransaction", "amount", "currency", "merchant", "categoryId", "paymentMethod", "kind", "notes", "confidence"]
@@ -499,6 +522,7 @@ public final class AIParserService: Sendable {
         let notes = obj["notes"] as? String ?? ""
         let confidence: Double = (obj["confidence"] as? NSNumber)?.doubleValue ?? 0.85
         let dateISO = obj["transactionDateISO"] as? String
+        let rawDate = obj["rawDateText"] as? String
 
         return ParsedTransactionResult(
             isTransaction: isTx,
@@ -510,7 +534,8 @@ public final class AIParserService: Sendable {
             kind: kind,
             notes: notes,
             confidence: confidence,
-            transactionDateISO: dateISO
+            transactionDateISO: dateISO,
+            rawDateText: rawDate
         )
     }
 
@@ -635,7 +660,8 @@ public final class AIParserService: Sendable {
             kind: (extractString("kind") ?? "expense").lowercased(),
             notes: extractString("notes") ?? "",
             confidence: min(extractNumber("confidence") ?? 0.78, 0.8),
-            transactionDateISO: extractString("transactionDateISO")
+            transactionDateISO: extractString("transactionDateISO"),
+            rawDateText: extractString("rawDateText")
         )
     }
 

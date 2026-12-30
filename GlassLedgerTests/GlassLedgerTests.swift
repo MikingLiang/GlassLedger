@@ -186,6 +186,46 @@ final class GlassLedgerTests: XCTestCase {
         XCTAssertEqual(cal.component(.day, from: noTZ), 29)
     }
 
+    func testResolveRelativeAndNaturalScreenshotDates() throws {
+        let cal = Calendar.current
+        // Reference: Wednesday, 2026-12-30 19:50
+        let refNow = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 19, minute: 50)))
+
+        // 1. Explicit month/day without year ("12月23日 下午1:01") -> 2026-12-23 13:01
+        let d1 = CapturePipeline.resolveTransactionDate(isoString: "2023-12-23T13:01:00+08:00", rawDateText: "12月23日 下午1:01", referenceNow: refNow)
+        XCTAssertEqual(cal.component(.year, from: d1), 2026)
+        XCTAssertEqual(cal.component(.month, from: d1), 12)
+        XCTAssertEqual(cal.component(.day, from: d1), 23)
+        XCTAssertEqual(cal.component(.hour, from: d1), 13)
+        XCTAssertEqual(cal.component(.minute, from: d1), 1)
+
+        // 2. Relative "昨天 下午3:15" -> 2026-12-29 15:15
+        let d2 = CapturePipeline.resolveTransactionDate(isoString: nil, rawDateText: "昨天 下午3:15", referenceNow: refNow)
+        XCTAssertEqual(cal.component(.year, from: d2), 2026)
+        XCTAssertEqual(cal.component(.month, from: d2), 12)
+        XCTAssertEqual(cal.component(.day, from: d2), 29)
+        XCTAssertEqual(cal.component(.hour, from: d2), 15)
+        XCTAssertEqual(cal.component(.minute, from: d2), 15)
+
+        // 3. Weekday "星期一 上午8:36" (relative to Wed Dec 30) -> Mon 2026-12-28 08:36
+        let d3 = CapturePipeline.resolveTransactionDate(isoString: nil, rawDateText: "星期一 上午8:36", referenceNow: refNow)
+        XCTAssertEqual(cal.component(.year, from: d3), 2026)
+        XCTAssertEqual(cal.component(.month, from: d3), 12)
+        XCTAssertEqual(cal.component(.day, from: d3), 28)
+        XCTAssertEqual(cal.component(.hour, from: d3), 8)
+        XCTAssertEqual(cal.component(.minute, from: d3), 36)
+
+        // 4. Weekday "星期四 上午8:36" (relative to Wed Dec 30) -> Thu 2026-12-24 08:36
+        let d4 = CapturePipeline.resolveTransactionDate(isoString: nil, rawDateText: "星期四 上午8:36", referenceNow: refNow)
+        XCTAssertEqual(cal.component(.year, from: d4), 2026)
+        XCTAssertEqual(cal.component(.month, from: d4), 12)
+        XCTAssertEqual(cal.component(.day, from: d4), 24)
+
+        // 5. No date visible on screenshot (only amount) -> defaults to today (refNow)
+        let d5 = CapturePipeline.resolveTransactionDate(isoString: nil, rawDateText: nil, referenceNow: refNow)
+        XCTAssertEqual(d5, refNow)
+    }
+
     @MainActor
     func testApplePayPipelineUsesMerchantRuleAndBackupRoundTrip() async throws {
         let container = PersistenceController.makeContainer(inMemory: true)

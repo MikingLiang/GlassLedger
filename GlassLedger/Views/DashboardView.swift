@@ -299,6 +299,13 @@ struct TransactionRowView: View {
     let transaction: Transaction
     let category: Category?
 
+    private var formattedTimestamp: String {
+        if Calendar.current.isDateInToday(transaction.date) {
+            return transaction.date.formatted(date: .omitted, time: .shortened)
+        }
+        return transaction.date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
     var body: some View {
         let displayCurrency = settings.displayCurrency
         let showConverted = transaction.currency.uppercased() != displayCurrency.uppercased()
@@ -331,7 +338,8 @@ struct TransactionRowView: View {
                     Text(transaction.paymentMethod)
                         .lineLimit(1)
                     Text("·")
-                    Text(transaction.date.formatted(date: .omitted, time: .shortened))
+                    Text(formattedTimestamp)
+                        .lineLimit(1)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
