@@ -1,0 +1,39 @@
+{
+  "$schema": "https://github.com/SideStore/sidestore-source-types/raw/main/schema.json",
+  "name": "GlassLedger Source",
+  "identifier": "com.glassledger.source",
+  "subtitle": "Liquid Glass 自動記賬 App 更新源",
+  "description": "GlassLedger iOS 自動記賬 App 官方 AltStore / SideStore 一鍵更新訂閱源。",
+  "iconURL": "https://raw.githubusercontent.com/MikingLiang/GlassLedger/main/GlassLedger/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "website": "https://github.com/MikingLiang/GlassLedger",
+  "tintColor": "#3D8BFF",
+  "featuredApps": [
+    "com.glassledger.app"
+  ],
+  "apps": [
+    {
+      "name": "GlassLedger",
+      "bundleIdentifier": "com.glassledger.app",
+      "developerName": "MikingLiang",
+      "subtitle": "Apple Liquid Glass 自動記賬（Apple Pay · 微信截圖 · 銀行簡訊）",
+      "localizedDescription": "專為 iOS 打造的 Liquid Glass 自動記賬 App：支援 Apple Pay 無感自動記賬、敲背面截圖識別微信／支付寶、銀行簡訊自動去重，以及 HKD ⇄ CNY 一鍵實時匯率切換。",
+      "iconURL": "https://raw.githubusercontent.com/MikingLiang/GlassLedger/main/GlassLedger/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "tintColor": "#3D8BFF",
+      "category": "utilities",
+      "beta": false,
+      "permissions": [],
+      "versions": [
+        {
+          "version": "1.0.4",
+          "buildVersion": "4",
+          "date": "2026-12-30T09:41:13Z",
+          "localizedDescription": "Enable automatic GitHub Release & AltStore/SideStore source.json feed",
+          "downloadURL": "https://github.com/MikingLiang/GlassLedger/releases/download/v1.0.4-b4/GlassLedger.ipa",
+          "size": 2327068,
+          "minOSVersion": "18.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}
