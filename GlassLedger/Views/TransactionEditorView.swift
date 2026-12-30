@@ -24,6 +24,7 @@ struct TransactionEditorView: View {
     @State private var receiptData: Data?
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var rememberMerchantRule: Bool = true
+    @State private var showingDateSheet: Bool = false
 
     private let quickMethods = ["Apple Pay", "微信付款", "支付寶", "信用卡", "八達通", "現金"]
 
@@ -100,6 +101,42 @@ struct TransactionEditorView: View {
                 if !filteredCategories.contains(where: { $0.id == categoryId }) {
                     categoryId = filteredCategories.first?.id ?? (newKind == .expense ? "other" : "other_income")
                 }
+            }
+            .sheet(isPresented: $showingDateSheet) {
+                NavigationStack {
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            DatePicker(
+                                l10n.dateLabel,
+                                selection: $date,
+                                displayedComponents: [.date, .hourAndMinute]
+                            )
+                            .datePickerStyle(.graphical)
+                            .padding(.horizontal, 12)
+
+                            Button {
+                                date = Date()
+                            } label: {
+                                Label(l10n.todaySpend == "Today" ? "Set to Now" : "設為現在時間", systemImage: "clock.arrow.circlepath")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                            }
+                            .buttonStyle(LiquidGlassPillButtonStyle(tint: .accentColor))
+                            .padding(.horizontal, 16)
+                        }
+                        .padding(.vertical, 8)
+                    }
+                    .navigationTitle(l10n.dateLabel)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(l10n.save) { showingDateSheet = false }
+                                .fontWeight(.semibold)
+                        }
+                    }
+                }
+                .presentationDetents([.medium, .large])
             }
         }
     }
@@ -240,8 +277,29 @@ struct TransactionEditorView: View {
     private var detailsAndReceiptCard: some View {
         LiquidGlassCard(cornerRadius: 22, padding: 16) {
             VStack(alignment: .leading, spacing: 14) {
-                DatePicker(l10n.dateLabel, selection: $date)
-                    .font(.subheadline)
+                Button {
+                    showingDateSheet = true
+                } label: {
+                    HStack {
+                        Text(l10n.dateLabel)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Text(date.formatted(date: .abbreviated, time: .shortened))
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(Color.accentColor)
+                            Image(systemName: "calendar")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
                 Divider().opacity(0.25)
 
