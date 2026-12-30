@@ -24,6 +24,15 @@
       "permissions": [],
       "versions": [
         {
+          "version": "1.0.7",
+          "buildVersion": "7",
+          "date": "2026-12-30T12:10:15Z",
+          "localizedDescription": "v1.0.7: Deterministic screenshot date resolution (weekdays, yesterday, M月D日, today fallback) & date display",
+          "downloadURL": "https://github.com/MikingLiang/GlassLedger/releases/download/v1.0.7-b7/GlassLedger.ipa",
+          "size": 2361351,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.6",
           "buildVersion": "6",
           "date": "2026-12-30T11:19:56Z",
