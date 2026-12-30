@@ -90,7 +90,7 @@ struct PendingReviewView: View {
                             Text(item.lastError)
                                 .font(.caption2)
                                 .foregroundStyle(.orange)
-                                .lineLimit(2)
+                                .lineLimit(6)
                         }
 
                         HStack(spacing: 10) {

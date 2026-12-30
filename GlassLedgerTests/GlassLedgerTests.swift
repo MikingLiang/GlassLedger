@@ -151,6 +151,28 @@ final class GlassLedgerTests: XCTestCase {
         XCTAssertNil(plain.currency)
     }
 
+    func testDecodeThinkingTagsAndNewlinesAndTruncatedJSON() throws {
+        let withThink = """
+        <think>Analyzing WeChat screenshot with {braces} inside reasoning...</think>
+        ```json
+        {"isTransaction":true,"amount":20.00,"currency":"CNY","merchant":"楼下便利店
+        分店","categoryId":"groceries","paymentMethod":"微信付款","kind":"expense","confidence":0.92}
+        ```
+        """
+        let parsed1 = try AIParserService.decodeResult(from: withThink)
+        XCTAssertEqual(parsed1.amount, 20.0, accuracy: 0.001)
+        XCTAssertEqual(parsed1.currency, "CNY")
+        XCTAssertEqual(parsed1.categoryId, "groceries")
+
+        // Truncated JSON rescue
+        let truncated = #"{"isTransaction":true,"amount":20.00,"currency":"CNY","merchant":"肯德基","categoryId":"dining","paymentMethod":"微信付款","kind":"expense","notes":"正在生"#
+        let parsed2 = try AIParserService.decodeResult(from: truncated)
+        XCTAssertTrue(parsed2.isTransaction)
+        XCTAssertEqual(parsed2.amount, 20.0, accuracy: 0.001)
+        XCTAssertEqual(parsed2.merchant, "肯德基")
+        XCTAssertEqual(parsed2.categoryId, "dining")
+    }
+
     @MainActor
     func testApplePayPipelineUsesMerchantRuleAndBackupRoundTrip() async throws {
         let container = PersistenceController.makeContainer(inMemory: true)

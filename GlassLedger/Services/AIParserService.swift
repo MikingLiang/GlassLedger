@@ -310,37 +310,47 @@ public final class AIParserService: Sendable {
             userContent = userText
         }
 
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model,
             "messages": [
                 ["role": "system", "content": systemInstruction],
                 ["role": "user", "content": userContent]
             ],
             "response_format": ["type": "json_object"],
+            "max_tokens": 1024,
             "temperature": 0.1
         ]
 
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 25
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        func sendRequest(with payload: [String: Any]) async throws -> (Data, HTTPURLResponse) {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 40
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw AIParserError.emptyResponse
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw AIParserError.emptyResponse
+            }
+            return (data, http)
         }
+
+        var (data, http) = try await sendRequest(with: body)
+        if http.statusCode == 400 {
+            let errText = String(data: data, encoding: .utf8) ?? ""
+            if errText.localizedCaseInsensitiveContains("response_format") || errText.localizedCaseInsensitiveContains("json_object") {
+                body.removeValue(forKey: "response_format")
+                (data, http) = try await sendRequest(with: body)
+            }
+        }
+
         guard (200...299).contains(http.statusCode) else {
             let errText = String(data: data, encoding: .utf8) ?? ""
             throw AIParserError.httpError(http.statusCode, errText)
         }
 
-        let decoded = try JSONDecoder().decode(OpenAIChatResponse.self, from: data)
-        guard let content = decoded.choices.first?.message.content, !content.isEmpty else {
-            throw AIParserError.emptyResponse
-        }
-        return content
+        return try Self.extractOpenAIContent(from: data)
     }
 
     // MARK: - Helpers
@@ -378,27 +388,249 @@ public final class AIParserService: Sendable {
         throw AIParserError.emptyResponse
     }
 
+    public static func extractOpenAIContent(from data: Data) throws -> String {
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let first = choices.first,
+              let message = first["message"] as? [String: Any] else {
+            throw AIParserError.emptyResponse
+        }
+        if let str = message["content"] as? String, !str.isEmpty {
+            return str
+        }
+        if let parts = message["content"] as? [[String: Any]] {
+            let text = parts.compactMap { $0["text"] as? String }.joined()
+            if !text.isEmpty { return text }
+        }
+        throw AIParserError.emptyResponse
+    }
+
     public static func decodeResult(from rawText: String) throws -> ParsedTransactionResult {
         var cleaned = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.hasPrefix("```") {
-            let lines = cleaned.components(separatedBy: .newlines)
-            let filtered = lines.dropFirst().dropLast(lines.last?.hasPrefix("```") == true ? 1 : 0)
-            cleaned = filtered.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 1. Strip <think>...</think> reasoning blocks (common in GLM / DeepSeek / Qwen thinking models)
+        if let thinkRegex = try? NSRegularExpression(pattern: #"<think>[\s\S]*?</think>"#, options: [.caseInsensitive]) {
+            let range = NSRange(cleaned.startIndex..., in: cleaned)
+            cleaned = thinkRegex.stringByReplacingMatches(in: cleaned, range: range, withTemplate: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        // Strip unclosed <think> prefix if model jumped straight to JSON or vice-versa
+        if cleaned.lowercased().hasPrefix("<think>") {
+            cleaned = cleaned.replacingOccurrences(of: "<think>", with: "", options: .caseInsensitive)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        // Extract outermost JSON object if extra commentary exists
-        if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}") {
-            cleaned = String(cleaned[start...end])
+        // 2. Strip markdown code fences if present
+        if let fenceRegex = try? NSRegularExpression(pattern: #"```(?:json)?\s*([\s\S]*?)```"#, options: [.caseInsensitive]),
+           let match = fenceRegex.firstMatch(in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned)),
+           let innerRange = Range(match.range(at: 1), in: cleaned) {
+            cleaned = String(cleaned[innerRange]).trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        guard let data = cleaned.data(using: .utf8) else {
-            throw AIParserError.invalidJSON(rawText)
+        // 3. Extract all balanced {...} candidates and try decoding (last to first)
+        let candidates = extractBalancedJSONObjects(from: cleaned)
+        for candidate in candidates.reversed() {
+            if let decoded = tryDecodeJSONString(candidate) {
+                return decoded
+            }
+            let sanitized = sanitizeControlCharactersInsideStrings(candidate)
+            if let decoded = tryDecodeJSONString(sanitized) {
+                return decoded
+            }
         }
-        do {
-            return try JSONDecoder().decode(ParsedTransactionResult.self, from: data)
-        } catch {
-            throw AIParserError.invalidJSON(cleaned)
+
+        // 4. Fallback: outer {...} slice with control-char sanitization
+        if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start < end {
+            let slice = sanitizeControlCharactersInsideStrings(String(cleaned[start...end]))
+            if let decoded = tryDecodeJSONString(slice) {
+                return decoded
+            }
         }
+
+        // 5. Truncated JSON rescue (e.g. free vision model cut off near the end of output)
+        if let rescued = rescuePartialTransactionJSON(cleaned) {
+            return rescued
+        }
+
+        throw AIParserError.invalidJSON(cleaned)
+    }
+
+    private static func tryDecodeJSONString(_ str: String) -> ParsedTransactionResult? {
+        guard let data = str.data(using: .utf8) else { return nil }
+        if let decoded = try? JSONDecoder().decode(ParsedTransactionResult.self, from: data) {
+            return decoded
+        }
+        // Flexible JSONSerialization fallback (handles numeric strings, int booleans, non-string notes, etc.)
+        guard let obj = (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) as? [String: Any] else {
+            return nil
+        }
+        let isTx: Bool
+        if let b = obj["isTransaction"] as? Bool {
+            isTx = b
+        } else if let n = obj["isTransaction"] as? NSNumber {
+            isTx = n.boolValue
+        } else if let s = obj["isTransaction"] as? String {
+            isTx = s.lowercased() != "false"
+        } else {
+            isTx = true
+        }
+
+        let amount: Double
+        if let n = obj["amount"] as? NSNumber {
+            amount = n.doubleValue
+        } else if let s = obj["amount"] as? String {
+            let numStr = s.replacingOccurrences(of: ",", with: "")
+            amount = Double(numStr) ?? 0
+        } else {
+            amount = 0
+        }
+
+        let currency = (obj["currency"] as? String ?? "HKD").uppercased()
+        let merchant = obj["merchant"] as? String ?? ""
+        let categoryId = obj["categoryId"] as? String ?? "other"
+        let paymentMethod = obj["paymentMethod"] as? String ?? ""
+        let kind = (obj["kind"] as? String ?? "expense").lowercased()
+        let notes = obj["notes"] as? String ?? ""
+        let confidence: Double = (obj["confidence"] as? NSNumber)?.doubleValue ?? 0.85
+        let dateISO = obj["transactionDateISO"] as? String
+
+        return ParsedTransactionResult(
+            isTransaction: isTx,
+            amount: amount,
+            currency: currency,
+            merchant: merchant,
+            categoryId: categoryId,
+            paymentMethod: paymentMethod,
+            kind: kind,
+            notes: notes,
+            confidence: confidence,
+            transactionDateISO: dateISO
+        )
+    }
+
+    private static func extractBalancedJSONObjects(from text: String) -> [String] {
+        var results: [String] = []
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var startIdx: String.Index?
+
+        for idx in text.indices {
+            let ch = text[idx]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+                continue
+            }
+            if ch == "\"" {
+                inString = true
+            } else if ch == "{" {
+                if depth == 0 { startIdx = idx }
+                depth += 1
+            } else if ch == "}" {
+                if depth > 0 {
+                    depth -= 1
+                    if depth == 0, let s = startIdx {
+                        results.append(String(text[s...idx]))
+                        startIdx = nil
+                    }
+                }
+            }
+        }
+        return results
+    }
+
+    private static func sanitizeControlCharactersInsideStrings(_ json: String) -> String {
+        var out = ""
+        out.reserveCapacity(json.count)
+        var inString = false
+        var escaped = false
+
+        for ch in json {
+            if inString {
+                if escaped {
+                    out.append(ch)
+                    escaped = false
+                    continue
+                }
+                if ch == "\\" {
+                    out.append(ch)
+                    escaped = true
+                    continue
+                }
+                if ch == "\"" {
+                    out.append(ch)
+                    inString = false
+                    continue
+                }
+                if ch == "\n" {
+                    out.append("\\n")
+                    continue
+                }
+                if ch == "\r" {
+                    out.append("\\r")
+                    continue
+                }
+                if ch == "\t" {
+                    out.append("\\t")
+                    continue
+                }
+                out.append(ch)
+            } else {
+                if ch == "\"" { inString = true }
+                out.append(ch)
+            }
+        }
+        return out
+    }
+
+    private static func rescuePartialTransactionJSON(_ text: String) -> ParsedTransactionResult? {
+        func extractString(_ key: String) -> String? {
+            let pattern = "\"\(key)\"\\s*:\\s*\"([^\"]*)\""
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(match.range(at: 1), in: text) else {
+                return nil
+            }
+            return String(text[range])
+        }
+
+        func extractNumber(_ key: String) -> Double? {
+            let pattern = "\"\(key)\"\\s*:\\s*\"?([0-9]+(?:\\.[0-9]+)?)\"?"
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(match.range(at: 1), in: text) else {
+                return nil
+            }
+            return Double(text[range])
+        }
+
+        let isFalse = text.range(of: #""isTransaction"\s*:\s*false"#, options: .regularExpression) != nil
+        if isFalse {
+            return ParsedTransactionResult(isTransaction: false, amount: 0, merchant: "")
+        }
+
+        guard let amount = extractNumber("amount"), amount > 0 else {
+            return nil
+        }
+
+        return ParsedTransactionResult(
+            isTransaction: true,
+            amount: amount,
+            currency: (extractString("currency") ?? "HKD").uppercased(),
+            merchant: extractString("merchant") ?? "付款截圖",
+            categoryId: extractString("categoryId") ?? "other",
+            paymentMethod: extractString("paymentMethod") ?? "微信付款",
+            kind: (extractString("kind") ?? "expense").lowercased(),
+            notes: extractString("notes") ?? "",
+            confidence: min(extractNumber("confidence") ?? 0.78, 0.8),
+            transactionDateISO: extractString("transactionDateISO")
+        )
     }
 
     private static func compressImageForAI(_ data: Data) -> Data {
