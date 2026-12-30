@@ -503,7 +503,7 @@ public enum CapturePipeline {
         return id
     }
 
-    public static func parseISODate(_ isoString: String?, referenceNow: Date = Date()) -> Date? {
+    nonisolated public static func parseISODate(_ isoString: String?, referenceNow: Date = Date()) -> Date? {
         guard let isoString, !isoString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let trimmed = isoString.trimmingCharacters(in: .whitespacesAndNewlines)
 
