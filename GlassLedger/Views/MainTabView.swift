@@ -1,6 +1,20 @@
 import SwiftUI
 import SwiftData
 
+private enum ActiveSheet: Identifiable {
+    case newTransaction
+    case pendingReview
+    case editTransaction(UUID)
+
+    var id: String {
+        switch self {
+        case .newTransaction: return "new"
+        case .pendingReview: return "pending"
+        case .editTransaction(let uuid): return "edit-\(uuid.uuidString)"
+        }
+    }
+}
+
 struct MainTabView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(AppRouter.self) private var router
@@ -8,9 +22,31 @@ struct MainTabView: View {
 
     @Query private var allTransactions: [Transaction]
 
-    var body: some View {
-        @Bindable var bindableRouter = router
+    private var activeSheetBinding: Binding<ActiveSheet?> {
+        Binding<ActiveSheet?>(
+            get: {
+                if let id = router.editingTransactionId {
+                    return .editTransaction(id)
+                }
+                if router.showingPendingReview {
+                    return .pendingReview
+                }
+                if router.showingNewTransaction {
+                    return .newTransaction
+                }
+                return nil
+            },
+            set: { newValue in
+                if newValue == nil {
+                    router.editingTransactionId = nil
+                    router.showingPendingReview = false
+                    router.showingNewTransaction = false
+                }
+            }
+        )
+    }
 
+    var body: some View {
         ZStack(alignment: .bottom) {
             AmbientMeshBackground()
 
@@ -33,23 +69,42 @@ struct MainTabView: View {
                 .padding(.bottom, 10)
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
-        .sheet(isPresented: $bindableRouter.showingNewTransaction) {
-            TransactionEditorView(transaction: nil)
-        }
-        .sheet(isPresented: $bindableRouter.showingPendingReview) {
-            PendingReviewView()
-        }
-        .sheet(item: Binding<EditableTransactionRef?>(
-            get: { router.editingTransactionId.map(EditableTransactionRef.init) },
-            set: { router.editingTransactionId = $0?.id }
-        )) { ref in
-            if let tx = allTransactions.first(where: { $0.id == ref.id }) {
-                TransactionEditorView(transaction: tx)
-            } else {
-                Text(settings.l10n.allClear)
-                    .padding()
+        .sheet(item: activeSheetBinding) { sheet in
+            switch sheet {
+            case .newTransaction:
+                TransactionEditorView(transaction: nil)
+            case .pendingReview:
+                PendingReviewView()
+            case .editTransaction(let id):
+                if let tx = findTransaction(id: id) {
+                    TransactionEditorView(transaction: tx)
+                } else {
+                    NavigationStack {
+                        VStack(spacing: 12) {
+                            Image(systemName: "doc.text.magnifyingglass")
+                                .font(.largeTitle)
+                                .foregroundStyle(.secondary)
+                            Text(settings.l10n.allClear)
+                                .font(.headline)
+                        }
+                        .padding()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("OK") { router.editingTransactionId = nil }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    private func findTransaction(id: UUID) -> Transaction? {
+        if let cached = allTransactions.first(where: { $0.id == id }) {
+            return cached
+        }
+        let descriptor = FetchDescriptor<Transaction>(predicate: #Predicate { $0.id == id })
+        return (try? modelContext.fetch(descriptor))?.first
     }
 
     private var floatingGlassBar: some View {
@@ -117,8 +172,4 @@ struct MainTabView: View {
         }
         .buttonStyle(.plain)
     }
-}
-
-private struct EditableTransactionRef: Identifiable {
-    let id: UUID
 }

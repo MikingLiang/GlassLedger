@@ -92,11 +92,12 @@ public enum CapturePipeline {
         context: ModelContext,
         settings: AppSettings = .shared
     ) async -> CaptureOutcome {
+        let compactImage = AIParserService.compressImageForAI(imageData)
         let cats = fetchCategoryTuples(in: context, language: settings.language)
         do {
             let parsed = try await AIParserService.shared.parsePayment(
                 text: nil,
-                imageData: imageData,
+                imageData: compactImage,
                 availableCategories: cats,
                 defaultCurrency: settings.displayCurrency,
                 settings: settings
@@ -136,7 +137,7 @@ public enum CapturePipeline {
                 initialStatus: status,
                 confidence: parsed.confidence,
                 notes: parsed.notes,
-                receiptImageData: imageData,
+                receiptImageData: compactImage,
                 rawPayload: "Screenshot|\(parsed.merchant)|\(parsed.amount)",
                 date: txDate,
                 context: context,
@@ -145,7 +146,7 @@ public enum CapturePipeline {
         } catch {
             let queued = PendingCapture(
                 source: .screenshot,
-                imageData: imageData,
+                imageData: compactImage,
                 lastError: error.localizedDescription
             )
             context.insert(queued)

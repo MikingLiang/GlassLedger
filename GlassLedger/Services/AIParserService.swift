@@ -665,7 +665,7 @@ public final class AIParserService: Sendable {
         )
     }
 
-    private static func compressImageForAI(_ data: Data) -> Data {
+    public static func compressImageForAI(_ data: Data) -> Data {
         #if canImport(UIKit)
         guard let image = UIImage(data: data) else { return data }
         let maxDimension: CGFloat = 1280
