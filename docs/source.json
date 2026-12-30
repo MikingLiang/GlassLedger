@@ -24,6 +24,15 @@
       "permissions": [],
       "versions": [
         {
+          "version": "1.0.6",
+          "buildVersion": "6",
+          "date": "2026-12-30T11:19:56Z",
+          "localizedDescription": "v1.0.6: Mark CapturePipeline.parseISODate nonisolated for unit tests",
+          "downloadURL": "https://github.com/MikingLiang/GlassLedger/releases/download/v1.0.6-b6/GlassLedger.ipa",
+          "size": 2347873,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.4",
           "buildVersion": "4",
           "date": "2026-12-30T09:41:13Z",
