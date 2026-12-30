@@ -173,6 +173,19 @@ final class GlassLedgerTests: XCTestCase {
         XCTAssertEqual(parsed2.categoryId, "dining")
     }
 
+    func testParseISODateFixesHallucinatedOldYear() throws {
+        let cal = Calendar.current
+        let refNow = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 18, minute: 50)))
+        let fixed = try XCTUnwrap(CapturePipeline.parseISODate("2023-12-23T13:01:00+08:00", referenceNow: refNow))
+        XCTAssertEqual(cal.component(.year, from: fixed), 2026)
+        XCTAssertEqual(cal.component(.month, from: fixed), 12)
+        XCTAssertEqual(cal.component(.day, from: fixed), 23)
+
+        let noTZ = try XCTUnwrap(CapturePipeline.parseISODate("2026-12-29 14:30:00", referenceNow: refNow))
+        XCTAssertEqual(cal.component(.year, from: noTZ), 2026)
+        XCTAssertEqual(cal.component(.day, from: noTZ), 29)
+    }
+
     @MainActor
     func testApplePayPipelineUsesMerchantRuleAndBackupRoundTrip() async throws {
         let container = PersistenceController.makeContainer(inMemory: true)

@@ -116,8 +116,14 @@ public final class AIParserService: Sendable {
             .map { "- \($0.id) (\($0.kind)): \($0.name)" }
             .joined(separator: "\n")
 
+        let nowFormatter = ISO8601DateFormatter()
+        nowFormatter.timeZone = .current
+        let nowISO = nowFormatter.string(from: Date())
+        let currentYear = Calendar.current.component(.year, from: Date())
+
         let systemPrompt = """
         You are an ultra-accurate personal finance transaction parser for an iOS bookkeeping app (GlassLedger).
+        Current local date/time: \(nowISO) (Current year: \(currentYear)).
         Extract transaction details from the user's payment screenshot (WeChat Pay, Alipay, Apple Pay, bank app, food delivery, receipt) or bank SMS/Email text.
 
         Rules:
@@ -128,7 +134,7 @@ public final class AIParserService: Sendable {
         5. Detect `paymentMethod` concisely (e.g. "微信付款", "支付寶", "Apple Pay", "HSBC Visa", "招商銀行信用卡", etc.).
         6. `kind` must be "expense" or "income".
         7. `confidence` is 0.0 to 1.0 reflecting how clear and unambiguous the transaction data is.
-        8. `transactionDateISO`: ISO-8601 timestamp if clearly visible on screen/message, otherwise null.
+        8. `transactionDateISO`: ISO-8601 timestamp with local timezone offset if a date/time is visible on screen (e.g. "\(currentYear)-12-23T13:01:00+08:00"). If the screen omits the year (e.g. "12月23日 下午1:01", "昨天", "星期四"), ALWAYS resolve it relative to the current date above (\(currentYear)) and NEVER guess an old year like 2023/2024. If no date is shown, return null.
         9. Respond ONLY with a valid JSON object using these exact keys:
            {"isTransaction": true, "amount": 42.0, "currency": "HKD", "merchant": "Starbucks", "categoryId": "coffee", "paymentMethod": "Apple Pay", "kind": "expense", "notes": "", "confidence": 0.95, "transactionDateISO": null}
 

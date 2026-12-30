@@ -503,13 +503,50 @@ public enum CapturePipeline {
         return id
     }
 
-    private static func parseISODate(_ isoString: String?) -> Date? {
-        guard let isoString, !isoString.isEmpty else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = formatter.date(from: isoString) { return d }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: isoString)
+    public static func parseISODate(_ isoString: String?, referenceNow: Date = Date()) -> Date? {
+        guard let isoString, !isoString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let trimmed = isoString.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var parsed: Date? = nil
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = iso.date(from: trimmed) {
+            parsed = d
+        } else {
+            iso.formatOptions = [.withInternetDateTime]
+            if let d = iso.date(from: trimmed) {
+                parsed = d
+            } else {
+                let localFmt = DateFormatter()
+                localFmt.locale = Locale(identifier: "en_US_POSIX")
+                localFmt.timeZone = .current
+                for fmt in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+                    localFmt.dateFormat = fmt
+                    if let d = localFmt.date(from: trimmed) {
+                        parsed = d
+                        break
+                    }
+                }
+            }
+        }
+
+        guard let date = parsed else { return nil }
+        // Guard against AI training-cutoff year hallucinations (e.g. "2023-12-23" when screenshot omitted the year)
+        let cal = Calendar.current
+        let refYear = cal.component(.year, from: referenceNow)
+        let parsedYear = cal.component(.year, from: date)
+        if parsedYear < refYear - 1 || parsedYear > refYear + 1 {
+            var comps = cal.dateComponents([.month, .day, .hour, .minute, .second], from: date)
+            comps.year = refYear
+            if let adjusted = cal.date(from: comps) {
+                if adjusted > referenceNow.addingTimeInterval(24 * 3600) {
+                    comps.year = refYear - 1
+                    return cal.date(from: comps) ?? adjusted
+                }
+                return adjusted
+            }
+        }
+        return date
     }
 
     public static func reloadWidgets() {
