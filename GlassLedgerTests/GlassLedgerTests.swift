@@ -133,6 +133,24 @@ final class GlassLedgerTests: XCTestCase {
         XCTAssertEqual(parsed.confidence, 0.85, accuracy: 0.001)
     }
 
+    func testApplePayAmountAndCurrencyParsing() {
+        let hk = LogApplePayIntent.parseAmountAndCurrency("HK$46.50")
+        XCTAssertEqual(hk.amount, 46.5, accuracy: 0.001)
+        XCTAssertEqual(hk.currency, "HKD")
+
+        let cn = LogApplePayIntent.parseAmountAndCurrency("CN¥1,280.25")
+        XCTAssertEqual(cn.amount, 1280.25, accuracy: 0.001)
+        XCTAssertEqual(cn.currency, "CNY")
+
+        let jp = LogApplePayIntent.parseAmountAndCurrency("JP¥980")
+        XCTAssertEqual(jp.amount, 980.0, accuracy: 0.001)
+        XCTAssertEqual(jp.currency, "JPY")
+
+        let plain = LogApplePayIntent.parseAmountAndCurrency("58.00")
+        XCTAssertEqual(plain.amount, 58.0, accuracy: 0.001)
+        XCTAssertNil(plain.currency)
+    }
+
     @MainActor
     func testApplePayPipelineUsesMerchantRuleAndBackupRoundTrip() async throws {
         let container = PersistenceController.makeContainer(inMemory: true)
