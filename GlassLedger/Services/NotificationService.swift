@@ -45,14 +45,19 @@ public enum NotificationService {
         let l10n = settings.l10n
         configureCategories(language: settings.language)
 
-        let formatted = CurrencyFormatter.format(transaction.amount, currency: transaction.currency)
         let content = UNMutableNotificationContent()
-        content.title = l10n.notificationTitle(merchant: transaction.merchant, formattedAmount: formatted)
-        content.body = l10n.notificationBody(
-            category: categoryName,
-            method: transaction.paymentMethod,
-            needsReview: transaction.needsReview
-        )
+        if transaction.amount <= 0 {
+            content.title = l10n.notificationMissingAmountTitle(merchant: transaction.merchant)
+            content.body = l10n.notificationMissingAmountBody(category: categoryName, method: transaction.paymentMethod)
+        } else {
+            let formatted = CurrencyFormatter.format(transaction.amount, currency: transaction.currency)
+            content.title = l10n.notificationTitle(merchant: transaction.merchant, formattedAmount: formatted)
+            content.body = l10n.notificationBody(
+                category: categoryName,
+                method: transaction.paymentMethod,
+                needsReview: transaction.needsReview
+            )
+        }
         content.sound = .default
         content.categoryIdentifier = categoryID
         content.userInfo = [txIDUserInfoKey: transaction.id.uuidString]

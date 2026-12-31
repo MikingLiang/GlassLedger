@@ -31,7 +31,7 @@ struct TransactionEditorView: View {
     init(transaction: Transaction?) {
         self.transaction = transaction
         _kind = State(initialValue: transaction?.kind ?? .expense)
-        _amountText = State(initialValue: transaction.map { String(format: "%.2f", $0.amount) } ?? "")
+        _amountText = State(initialValue: transaction.flatMap { $0.amount > 0 ? String(format: "%.2f", $0.amount) : nil } ?? "")
         _currency = State(initialValue: transaction?.currency ?? AppSettings.shared.displayCurrency)
         _merchant = State(initialValue: transaction?.merchant ?? "")
         _categoryId = State(initialValue: transaction?.categoryId ?? "dining")
@@ -368,7 +368,8 @@ struct TransactionEditorView: View {
             existing.categoryId = categoryId
             existing.paymentMethod = paymentMethod
             existing.date = date
-            existing.notes = notes
+            let cleanedNotes = notes.hasPrefix("Apple Pay 未回傳金額") ? "" : notes
+            existing.notes = cleanedNotes
             existing.receiptImageData = receiptData
             existing.status = .confirmed
         } else {

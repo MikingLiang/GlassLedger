@@ -142,6 +142,12 @@ public struct L10n: Sendable {
         }
         return t("\(category) · \(method) · 點擊可修改分類", "\(category) · \(method) · 点击可修改分类", "\(category) · \(method) · Tap to edit")
     }
+    public func notificationMissingAmountTitle(merchant: String) -> String {
+        t("Apple Pay 待補金額：\(merchant)", "Apple Pay 待补金额：\(merchant)", "Apple Pay Needs Amount: \(merchant)")
+    }
+    public func notificationMissingAmountBody(category: String, method: String) -> String {
+        t("\(category) · \(method) · 系統未回傳金額，點擊 2 秒補填", "\(category) · \(method) · 系统未回传金额，点击 2 秒补填", "\(category) · \(method) · Tap to enter amount")
+    }
     public var notificationUndo: String { t("撤銷此筆", "撤销此笔", "Undo") }
     public var notificationEdit: String { t("修改分類", "修改分类", "Edit Category") }
 }

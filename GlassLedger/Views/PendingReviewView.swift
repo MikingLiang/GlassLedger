@@ -137,19 +137,25 @@ struct PendingReviewView: View {
                 LiquidGlassCard(cornerRadius: 20, padding: 14) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text(tx.status == .suspectedDuplicate ? l10n.suspectedDuplicateBadge : l10n.lowConfidenceBadge)
+                            let badgeText: String = {
+                                if tx.amount <= 0 {
+                                    return l10n.todaySpend == "Today" ? "Needs Amount" : "待補金額"
+                                }
+                                return tx.status == .suspectedDuplicate ? l10n.suspectedDuplicateBadge : l10n.lowConfidenceBadge
+                            }()
+                            let badgeColor: Color = tx.status == .suspectedDuplicate ? .red : .orange
+                            Text(badgeText)
                                 .font(.caption2.weight(.bold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(
-                                    (tx.status == .suspectedDuplicate ? Color.red : Color.orange).opacity(0.16),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(tx.status == .suspectedDuplicate ? .red : .orange)
+                                .background(badgeColor.opacity(0.16), in: Capsule())
+                                .foregroundStyle(badgeColor)
                             Spacer()
-                            Text(String(format: "AI %.0f%%", tx.confidence * 100))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                            if tx.amount > 0 {
+                                Text(String(format: "AI %.0f%%", tx.confidence * 100))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
 
                         Button {
@@ -162,16 +168,37 @@ struct PendingReviewView: View {
                         }
                         .buttonStyle(.plain)
 
+                        if !tx.notes.isEmpty {
+                            Text(tx.notes)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+
                         HStack(spacing: 10) {
-                            Button {
-                                tx.status = .confirmed
-                                try? modelContext.save()
-                            } label: {
-                                Label(l10n.confirmAction, systemImage: "checkmark.circle.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.green)
+                            if tx.amount <= 0 {
+                                Button {
+                                    dismiss()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                        router.editingTransactionId = tx.id
+                                    }
+                                } label: {
+                                    Label(l10n.todaySpend == "Today" ? "Enter Amount" : "補填金額", systemImage: "pencil.circle.fill")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                                .buttonStyle(LiquidGlassPillButtonStyle(tint: .accentColor))
+                            } else {
+                                Button {
+                                    tx.status = .confirmed
+                                    try? modelContext.save()
+                                } label: {
+                                    Label(l10n.confirmAction, systemImage: "checkmark.circle.fill")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.green)
+                                }
+                                .buttonStyle(LiquidGlassPillButtonStyle(tint: .green))
                             }
-                            .buttonStyle(LiquidGlassPillButtonStyle(tint: .green))
 
                             Spacer()
 

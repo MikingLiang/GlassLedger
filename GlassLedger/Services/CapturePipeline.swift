@@ -22,6 +22,7 @@ public enum CapturePipeline {
         currency: String?,
         merchant: String,
         cardName: String?,
+        rawAmountDebug: String? = nil,
         date: Date = Date(),
         context: ModelContext,
         settings: AppSettings = .shared
@@ -35,13 +36,29 @@ public enum CapturePipeline {
         var categoryId = "other"
         var confidence = 0.98
         var status: TransactionStatus = .confirmed
+        var notes = ""
+
+        let missingAmount = amount <= 0
+        if missingAmount {
+            status = .pendingReview
+            confidence = 0.25
+            let rawDesc = (rawAmountDebug?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? rawAmountDebug!.trimmingCharacters(in: .whitespacesAndNewlines)
+                : "空值"
+            notes = "Apple Pay 未回傳金額，請點擊補填（原始輸入：\(rawDesc)）"
+        }
 
         // 1) Local MerchantRule cache first (zero latency, zero API cost)
         if let matched = findMerchantRule(for: cleanMerchant, in: context) {
             categoryId = matched.categoryId
             matched.hitCount += 1
             matched.updatedAt = Date()
-        } else {
+        } else if isLikelyTransitCardOrMerchant(merchant: cleanMerchant, cardName: cardName) {
+            categoryId = validateCategoryId("transport", in: context)
+            if !missingAmount {
+                confidence = 0.92
+            }
+        } else if !missingAmount {
             // 2) Fallback to lightweight AI classification if key is configured
             let cats = fetchCategoryTuples(in: context, language: settings.language)
             do {
@@ -67,7 +84,7 @@ public enum CapturePipeline {
         }
 
         return await commitTransaction(
-            amount: abs(amount),
+            amount: max(0, abs(amount)),
             currency: resolvedCurrency,
             merchant: cleanMerchant,
             categoryId: categoryId,
@@ -76,13 +93,19 @@ public enum CapturePipeline {
             source: .applePay,
             initialStatus: status,
             confidence: confidence,
-            notes: "",
+            notes: notes,
             receiptImageData: nil,
-            rawPayload: "ApplePay|\(cleanMerchant)|\(amount)|\(resolvedCurrency)|\(paymentMethod)",
+            rawPayload: "ApplePay|\(cleanMerchant)|\(amount)|\(resolvedCurrency)|\(paymentMethod)|raw:\(rawAmountDebug ?? "")",
             date: date,
             context: context,
             settings: settings
         )
+    }
+
+    private static func isLikelyTransitCardOrMerchant(merchant: String, cardName: String?) -> Bool {
+        let combined = "\(merchant) \(cardName ?? "")".lowercased()
+        let transitKeywords = ["八達通", "八达通", "octopus", "mtr", "港鐵", "港铁", "地鐵", "地铁", "巴士", "bus", "kmb", "citybus", "transit", "suica", "pasmo", "icoca"]
+        return transitKeywords.contains(where: { combined.contains($0) })
     }
 
     // MARK: - 2. Screenshot Automation (WeChat Pay / Alipay / Any App via Back Tap or Action Button)
@@ -457,10 +480,16 @@ public enum CapturePipeline {
         let catName = resolveCategoryName(categoryId, in: context, language: settings.language)
         await NotificationService.notifyAutoLogged(transaction: tx, categoryName: catName, settings: settings)
 
-        let formatted = CurrencyFormatter.format(tx.amount, currency: tx.currency)
+        let summaryText: String
+        if tx.amount <= 0 {
+            summaryText = "已暫存待補金額：\(tx.merchant)（\(catName)），點擊通知即可補填。"
+        } else {
+            let formatted = CurrencyFormatter.format(tx.amount, currency: tx.currency)
+            summaryText = "已記賬：\(tx.merchant) \(formatted)（\(catName)）"
+        }
         return CaptureOutcome(
             transactionId: tx.id,
-            summary: "已記賬：\(tx.merchant) \(formatted)（\(catName)）",
+            summary: summaryText,
             wasMerged: false,
             wasIgnored: false,
             wasQueuedOffline: false

@@ -149,6 +149,56 @@ final class GlassLedgerTests: XCTestCase {
         let plain = LogApplePayIntent.parseAmountAndCurrency("58.00")
         XCTAssertEqual(plain.amount, 58.0, accuracy: 0.001)
         XCTAssertNil(plain.currency)
+
+        let signedAndSpaced = LogApplePayIntent.parseAmountAndCurrency("-HK$ 46.50")
+        XCTAssertEqual(signedAndSpaced.amount, 46.5, accuracy: 0.001)
+        XCTAssertEqual(signedAndSpaced.currency, "HKD")
+
+        let suffixCurrency = LogApplePayIntent.parseAmountAndCurrency("128.80 HKD")
+        XCTAssertEqual(suffixCurrency.amount, 128.8, accuracy: 0.001)
+        XCTAssertEqual(suffixCurrency.currency, "HKD")
+
+        let fullwidth = LogApplePayIntent.parseAmountAndCurrency("￥３５．５０")
+        XCTAssertEqual(fullwidth.amount, 35.5, accuracy: 0.001)
+        XCTAssertEqual(fullwidth.currency, "CNY")
+
+        let empty = LogApplePayIntent.parseAmountAndCurrency("")
+        XCTAssertEqual(empty.amount, 0.0, accuracy: 0.001)
+        XCTAssertNil(empty.currency)
+    }
+
+    @MainActor
+    func testApplePayMissingAmountSavesPendingReviewWithoutDedupCollision() async throws {
+        let container = PersistenceController.makeContainer(inMemory: true)
+        let context = container.mainContext
+
+        let first = await CapturePipeline.ingestApplePay(
+            amount: 0,
+            currency: nil,
+            merchant: "八達通",
+            cardName: "八達通",
+            rawAmountDebug: "",
+            context: context
+        )
+        XCTAssertNotNil(first.transactionId)
+        XCTAssertFalse(first.wasIgnored)
+
+        let second = await CapturePipeline.ingestApplePay(
+            amount: 0,
+            currency: nil,
+            merchant: "八達通",
+            cardName: "八達通",
+            rawAmountDebug: "0",
+            context: context
+        )
+        XCTAssertNotNil(second.transactionId)
+        XCTAssertNotEqual(first.transactionId, second.transactionId)
+
+        let fetched = try context.fetch(FetchDescriptor<Transaction>())
+        XCTAssertEqual(fetched.count, 2)
+        XCTAssertTrue(fetched.allSatisfy { $0.status == .pendingReview })
+        XCTAssertTrue(fetched.allSatisfy { $0.categoryId == "transport" })
+        XCTAssertTrue(fetched.allSatisfy { $0.notes.contains("Apple Pay 未回傳金額") })
     }
 
     func testDecodeThinkingTagsAndNewlinesAndTruncatedJSON() throws {

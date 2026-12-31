@@ -19,10 +19,12 @@ public enum DeduplicationService {
         existingTransactions: [Transaction],
         windowMinutes: Int = 5
     ) -> DeduplicationDecision {
+        guard amount > 0 else { return .unique }
         let windowSeconds = TimeInterval(max(1, windowMinutes) * 60)
         let normalizedCurrency = currency.uppercased()
 
         for existing in existingTransactions {
+            guard existing.amount > 0 else { continue }
             let delta = abs(existing.date.timeIntervalSince(date))
             guard delta <= windowSeconds else { continue }
 
