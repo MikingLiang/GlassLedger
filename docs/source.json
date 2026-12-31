@@ -24,6 +24,15 @@
       "permissions": [],
       "versions": [
         {
+          "version": "1.0.9",
+          "buildVersion": "9",
+          "date": "2026-12-31T01:10:18Z",
+          "localizedDescription": "v1.0.9: Never drop missing-amount Apple Pay taps + native IntentCurrencyAmount fallback + PendingReview amount entry",
+          "downloadURL": "https://github.com/MikingLiang/GlassLedger/releases/download/v1.0.9-b9/GlassLedger.ipa",
+          "size": 2374116,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.8",
           "buildVersion": "8",
           "date": "2026-12-30T13:54:28Z",
